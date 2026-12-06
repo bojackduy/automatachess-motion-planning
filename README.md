@@ -20,7 +20,7 @@ let mut board = Problem::new(&[("A", 1, 1), ("B", 1, 2)], "A", Cell::new(1, 3));
 board.gantry.start = Cell::new(0, 0);
 // Set board pitch, motion limits, magnet delays, and clearances for your machine.
 
-let result = plan(&board, &mut ClearPath).expect("valid board snapshot");
+let result = plan(&board, &mut ClearPath::default()).expect("valid board snapshot");
 if let Some(commands) = result.ops {
     for command in commands {
         // Pass `command` to your motion controller here.
