@@ -1,0 +1,15 @@
+[package]
+name = "gantry_core"
+version = "0.1.0"
+edition = "2021"
+description = "Hardware-independent motion planner for a magnetic chess gantry"
+
+[features]
+default = []
+serde = ["dep:serde"]
+std = ["serde", "dep:serde_json"]
+
+[dependencies]
+libm = { version = "0.2", default-features = false }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"], optional = true }
+serde_json = { version = "1", optional = true }

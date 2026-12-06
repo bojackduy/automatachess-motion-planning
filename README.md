@@ -1,34 +1,50 @@
 # AutomataChess motion planning
 
-An under-board robot uses a magnet to slide a chess piece to a target square. It can move blockers out of the way, then return them to their original squares. The goal is to minimize the robot's total motion and waiting time.
+`gantry_core` is a standalone Rust library for an under-board magnetic chess robot. Give it the current piece positions, a target piece, an empty destination, and your gantry settings. It returns commands that move the target and, by default, return any blockers to their original squares.
 
-## 1. Pick a piece and a drop square
+## Use it in firmware
 
-The planner treats each pickup and release as one move:
+Add this to your firmware project's `Cargo.toml`:
 
-1. Travel beneath the piece with the magnet off. Go straight if aligned, or take an L-shaped route.
-2. Turn the magnet on only if no other piece is within its exclusion radius.
-3. Drag the piece along straight horizontal or vertical runs. Stop before changing direction.
-4. Let the piece settle, then turn the magnet off.
+```toml
+[dependencies]
+gantry_core = { git = "https://github.com/bojackduy/automatachess-motion-planning" }
+```
 
-After the release, the robot is under the drop square. That position determines how long it takes to reach the next piece.
+Build a `Problem` from your board snapshot. Square coordinates are zero-based `(row, col)`.
 
-## 2. Find the fastest safe drag with Dijkstra
+```rust
+use gantry_core::{plan, planner::ClearPath, Cell, Problem};
 
-With one piece engaged, all other pieces stay still. Each edge in the drag graph is a straight run between two square centers. The planner rejects any run that risks a collision or brings the magnet too close to another piece. It checks clearance along the entire run, including between squares.
+let mut board = Problem::new(&[("A", 1, 1), ("B", 1, 2)], "A", Cell::new(1, 3));
+board.gantry.start = Cell::new(0, 0);
+// Set board pitch, motion limits, magnet delays, and clearances for your machine.
 
-Each edge costs the time to accelerate, travel, and brake. One long run can be faster than several short runs with stops. Dijkstra's algorithm finds the fastest legal drag from the pickup square to every reachable drop square.
+let result = plan(&board, &mut ClearPath).expect("valid board snapshot");
+if let Some(commands) = result.ops {
+    for command in commands {
+        // Pass `command` to your motion controller here.
+        let _ = command;
+    }
+}
+```
 
-## 3. Choose the sequence of moves with A*
+Your firmware maps square centers to motor coordinates. Execute `Travel` with the magnet off and `Drag` with it on. Each segment starts and ends at rest. Apply the configured waits after `MagnetOn`, during `Settle`, and after `MagnetOff`. Firmware owns homing, position feedback, and hardware fault handling.
 
-A* searches states that record every piece's square and the robot's square. For each state, it tries moving any piece it can pick up to any reachable drop square. It ranks states by time already spent plus a lower bound on the time left.
+The default build is `no_std` and requires a global allocator. Use `Direct` if you only need to try moving the target. Use `ClearPath` to try moving blockers with less memory than A*. Use `AStar` to search for a time-optimal plan. A* can consume substantial RAM on dense boards. `max_expansions` bounds search work, not heap use. Measure peak RAM on your device, or run A* on a gateway and send the commands to the controller. `AStar::plan_with_cancel` accepts a callback for a device timer; it checks between search expansions. Optional `serde` support lets you serialize commands for transport.
 
-The lower bound counts a pickup and release for each misplaced piece, plus its drag time in an empty board. It can also count unavoidable robot travel. If pieces at home block every route to a piece's goal, at least one must move away and later return.
+`plan` returns an error for invalid input. `result.ops == None` means no plan was found. Only `result.stats.proved_optimal` distinguishes a proved infeasible search from an inconclusive one when no plan was found.
 
-A quick first pass tries to park blockers, move the target piece, and restore the blockers. If it succeeds, A* uses that plan's time as the time to beat. This lets it compare, for example, a longer drag around a blocker with the cost of moving that blocker twice.
+## How it works
 
-The goal requires the target piece at its destination and every other piece back home. A* proves optimality under the motion model when no remaining state can beat the best complete plan. If a search limit interrupts it first, any plan found comes without that proof.
+1. **Pick up, drag, release.** Travel under a piece, engage the magnet, drag the piece, let it settle, then release it. The next move starts with the gantry under the release square.
+2. **Find a safe drag with Dijkstra.** Each graph edge is a straight run between square centers. Reject runs that cross another piece or pass too close to one. Weight runs by acceleration, travel, and braking time.
+3. **Pick the moves with A*.** Each state records all piece positions and the gantry position. A* tries reachable release squares for any piece it can pick up. It ranks states by time spent plus a lower bound on the time left. A fast first pass tries to park the blockers, move the target, and put the blockers back. If no state can beat the best complete plan, A* proves optimality under the motion model.
 
-## 4. Verify the result
+## Build and verify
 
-The simulator replays the robot commands and checks clearance, magnet timing, and final piece positions. The reported execution time comes from this replay.
+```sh
+cargo test --locked
+rustup target add thumbv7em-none-eabihf
+cargo build --locked --release --target thumbv7em-none-eabihf
+```
